@@ -1,37 +1,60 @@
 # Money Tracking (FinanceTracker)
 
-A personal finance web app for tracking income and expenses, setting budgets and saving toward goals. Built with PHP and MySQL.
+A personal finance web app for tracking income and expenses, setting budgets per category, and saving toward goals. Built with PHP and MySQL, without frameworks.
+
+![Dashboard](docs/screenshots/dashboard.png)
 
 ## Features
 
-- Sign up and log in (passwords are hashed, forms use CSRF tokens)
-- Dashboard with total balance and this month's income and expenses
-- Add and view transactions by category
-- Weekly, monthly or yearly budgets
-- Savings goals with target amounts and dates
+- **Transactions:** add, edit and delete income and expenses. Categories are split into income and expense types.
+- **Filters and paging:** filter by month, type and category, and load 20 at a time.
+- **Budgets:** weekly, monthly or yearly budgets, for all expenses or for one category. The end date is worked out from the period. A progress bar turns amber at 80% and red when you go over.
+- **Savings goals:** put money aside for a goal and track progress to the target date. Savings lower your balance but don't count as spending or use up a budget.
+- **Charts:** this month's spending by category, plus income, expenses and savings for the last 6 months, with a table view of the same numbers.
+- **CSV export:** download all transactions, or one month's, to open in Excel or Google Sheets.
+- **Currency:** each user picks a currency (EGP, USD, EUR, GBP, SAR, AED, KWD, QAR).
+
+| Budgets | Goals |
+|---|---|
+| ![Budgets](docs/screenshots/budgets.png) | ![Goals](docs/screenshots/goals.png) |
+
+## Security
+
+- Passwords hashed with `password_hash()` (bcrypt); at least 8 characters
+- Login lockout: 5 failed attempts per email (or 20 per IP address) locks login for 15 minutes
+- CSRF tokens on every form and every API call that changes data, including logout
+- Prepared statements for every query, and every query is limited to the logged-in user's data
+- Output escaped against XSS; session ID regenerated at login; `HttpOnly` and `SameSite` session cookies
+- CSV export protected against spreadsheet formula injection
+- Database password kept out of Git (`config/config.php` is ignored)
 
 ## Tech stack
 
-- PHP (mysqli with prepared statements)
+- PHP 8 (mysqli)
 - MySQL / MariaDB
-- HTML, CSS, JavaScript
+- HTML, CSS and plain JavaScript, with [Chart.js](https://www.chartjs.org/) for charts
 
 ## Project structure
 
 ```
-api/        JSON endpoints: transactions, categories, budget, goals
-assets/     CSS and JavaScript
-auth/       login, register, logout
-config/     database connection
-database/   db.sql (schema and default categories)
-includes/   shared header, footer, session and API helpers
-index.php   dashboard
+api/          JSON endpoints: transactions, budget, goals, categories, settings, export (CSV)
+assets/       CSS and JavaScript
+auth/         login, register, logout
+config/       database connection and settings (config.example.php)
+database/     db.sql (fresh install) and upgrade_v2.sql (upgrade an older database)
+docs/         screenshots
+includes/     shared header, footer, session and API helpers
+index.php     dashboard
 ```
 
 ## Run it locally
 
-1. Install [XAMPP](https://www.apachefriends.org/) (or any PHP + MySQL setup).
+1. Install [XAMPP](https://www.apachefriends.org/) (or any PHP 8 + MySQL setup).
 2. Copy this folder into `htdocs`, for example `htdocs/money-tracking`.
 3. Start Apache and MySQL, then import `database/db.sql` in phpMyAdmin. It creates the `finance_tracker` database.
-4. If your MySQL user or password isn't the XAMPP default (`root`, no password), edit `config/database.php`.
+4. If your MySQL user or password isn't the XAMPP default (`root`, no password), copy `config/config.example.php` to `config/config.php` and edit it.
 5. Open `http://localhost/money-tracking` and register an account.
+
+### Upgrading from the first version
+
+If you already have a `finance_tracker` database from the first version, don't import `db.sql`. Back it up (phpMyAdmin > Export), then run `database/upgrade_v2.sql` once. It keeps your data and turns old goal contributions into savings.

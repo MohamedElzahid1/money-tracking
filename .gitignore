@@ -1,3 +1,6 @@
+# Real database settings (copy config/config.example.php to make one)
+config/config.php
+
 # OS / editor files
 .DS_Store
 Thumbs.db

@@ -4,54 +4,67 @@ require_once __DIR__ . '/../includes/api.php';
 $action = startApi(['get_goals']);
 $user_id = $_SESSION['user_id'];
 
-// Connect to database
 require_once __DIR__ . '/../config/database.php';
 
-// Get all goals
+// True if the goal exists and belongs to the logged-in user
+function goalExists($con, $goal_id, $user_id) {
+    $stmt = $con->prepare('SELECT id FROM goals WHERE id = ? AND user_id = ?');
+    $stmt->bind_param('ii', $goal_id, $user_id);
+    $stmt->execute();
+    return (bool)$stmt->get_result()->fetch_assoc();
+}
+
+// Get all goals. The saved amount is the total of the goal's savings transactions.
 if ($action === 'get_goals') {
-    $stmt = $con->prepare("SELECT * FROM goals WHERE user_id = ? ORDER BY target_date ASC");
+    $sql = "SELECT g.id, g.goal_name, g.target_amount, g.target_date,
+                   COALESCE(SUM(t.amount), 0) AS current_amount,
+                   COUNT(t.id) AS contributions
+            FROM goals g
+            LEFT JOIN transactions t ON t.goal_id = g.id AND t.type = 'savings'
+            WHERE g.user_id = ?
+            GROUP BY g.id
+            ORDER BY g.target_date ASC, g.id ASC";
+    $stmt = $con->prepare($sql);
     $stmt->bind_param('i', $user_id);
     $stmt->execute();
     sendResponse($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
 }
 
-// Add new goal
 elseif ($action === 'add_goal') {
     $goal_name = requireText('goal_name', 'Goal name');
     $target_amount = requireAmount('target_amount', 'Target amount');
-    $current_amount = isset($_POST['current_amount'])
-        ? requireAmount('current_amount', 'Current amount', true)
-        : '0';
     $target_date = requireDate('target_date', 'Target date');
 
-    $sql = "INSERT INTO goals (user_id, goal_name, target_amount, current_amount, target_date)
-            VALUES (?, ?, ?, ?, ?)";
-    $stmt = $con->prepare($sql);
-    $stmt->bind_param('issss', $user_id, $goal_name, $target_amount, $current_amount, $target_date);
+    $stmt = $con->prepare('INSERT INTO goals (user_id, goal_name, target_amount, target_date) VALUES (?, ?, ?, ?)');
+    $stmt->bind_param('isss', $user_id, $goal_name, $target_amount, $target_date);
     $stmt->execute();
     sendResponse(['success' => true, 'id' => $stmt->insert_id]);
 }
 
-// Update goal amount
+// Edit a goal's name, target amount and target date.
+// The goal is looked up first, so saving it without changes is not an error.
 elseif ($action === 'update_goal') {
     $goal_id = requireId('id', 'goal');
-    $current_amount = requireAmount('current_amount', 'Current amount', true);
+    $goal_name = requireText('goal_name', 'Goal name');
+    $target_amount = requireAmount('target_amount', 'Target amount');
+    $target_date = requireDate('target_date', 'Target date');
 
-    $stmt = $con->prepare("UPDATE goals SET current_amount = ? WHERE id = ? AND user_id = ?");
-    $stmt->bind_param('sii', $current_amount, $goal_id, $user_id);
-    $stmt->execute();
-
-    if ($stmt->affected_rows === 0) {
-        sendResponse(['error' => 'Goal not found or amount unchanged'], 404);
+    if (!goalExists($con, $goal_id, $user_id)) {
+        sendResponse(['error' => 'Goal not found'], 404);
     }
+
+    $stmt = $con->prepare('UPDATE goals SET goal_name = ?, target_amount = ?, target_date = ? WHERE id = ? AND user_id = ?');
+    $stmt->bind_param('sssii', $goal_name, $target_amount, $target_date, $goal_id, $user_id);
+    $stmt->execute();
     sendResponse(['success' => true]);
 }
 
-// Delete goal
+// Deleting a goal also deletes its contributions (ON DELETE CASCADE),
+// which puts that money back into the balance
 elseif ($action === 'delete_goal') {
     $goal_id = requireId('id', 'goal');
 
-    $stmt = $con->prepare("DELETE FROM goals WHERE id = ? AND user_id = ?");
+    $stmt = $con->prepare('DELETE FROM goals WHERE id = ? AND user_id = ?');
     $stmt->bind_param('ii', $goal_id, $user_id);
     $stmt->execute();
 
@@ -61,38 +74,24 @@ elseif ($action === 'delete_goal') {
     sendResponse(['success' => true, 'deleted_id' => $goal_id]);
 }
 
-// Add contribution to goal
+// Put money aside for a goal. It is saved as a 'savings' transaction:
+// it lowers the balance, but it does not count as spending or use up a budget.
 elseif ($action === 'add_contribution') {
     $goal_id = requireId('goal_id', 'goal');
     $amount = requireAmount('amount', 'Amount');
+    $date = postText('date') === '' ? date('Y-m-d') : requireDate('date', 'Date');
 
-    // Update the goal and add the expense together, or not at all.
-    // If anything fails before commit(), the database undoes both.
-    $con->begin_transaction();
-
-    $stmt = $con->prepare("UPDATE goals SET current_amount = current_amount + ? WHERE id = ? AND user_id = ?");
-    $stmt->bind_param('sii', $amount, $goal_id, $user_id);
-    $stmt->execute();
-
-    if ($stmt->affected_rows === 0) {
-        $con->rollback();
+    if (!goalExists($con, $goal_id, $user_id)) {
         sendResponse(['error' => 'Goal not found'], 404);
     }
 
-    // Contributions have no category, so they are shown as "General".
-    // LEFT keeps long goal names within the description column.
-    $sql = "INSERT INTO transactions (user_id, type, amount, description, category_id, date)
-            SELECT user_id, 'expense', ?, LEFT(CONCAT('Contribution to goal: ', goal_name), 255), NULL, CURDATE()
-            FROM goals WHERE id = ? AND user_id = ?";
-    $stmt = $con->prepare($sql);
-    $stmt->bind_param('sii', $amount, $goal_id, $user_id);
+    $stmt = $con->prepare("INSERT INTO transactions (user_id, type, amount, description, goal_id, date)
+                           VALUES (?, 'savings', ?, 'Goal contribution', ?, ?)");
+    $stmt->bind_param('isis', $user_id, $amount, $goal_id, $date);
     $stmt->execute();
-
-    $con->commit();
-    sendResponse(['success' => true]);
+    sendResponse(['success' => true, 'id' => $stmt->insert_id]);
 }
 
-// Invalid action
 else {
     sendResponse(['error' => 'Invalid action'], 400);
 }

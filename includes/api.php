@@ -44,6 +44,11 @@ function postText($field) {
     return is_string($value) ? trim($value) : '';
 }
 
+function queryText($field) {
+    $value = $_GET[$field] ?? '';
+    return is_string($value) ? trim($value) : '';
+}
+
 function requireText($field, $label) {
     $value = postText($field);
     if (!preg_match('/^.{1,255}$/us', $value)) {
@@ -53,21 +58,24 @@ function requireText($field, $label) {
 }
 
 // Amounts must fit the DECIMAL(10, 2) database columns
-function requireAmount($field, $label, $allowZero = false) {
+function requireAmount($field, $label) {
     $value = postText($field);
     $isValid = preg_match('/^(\d{1,8}(\.\d{1,2})?|\.\d{1,2})$/D', $value);
-    if (!$isValid || (!$allowZero && (float)$value <= 0)) {
-        $rule = $allowZero ? 'zero or more' : 'greater than zero';
-        sendResponse(['error' => "$label must be $rule, below 100 million, with at most 2 decimal places"], 400);
+    if (!$isValid || (float)$value <= 0) {
+        sendResponse(['error' => "$label must be greater than zero, below 100 million, with at most 2 decimal places"], 400);
     }
     return $value;
 }
 
+function isValidDate($value) {
+    return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m)
+        && (int)$m[1] >= 1000
+        && checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
+}
+
 function requireDate($field, $label) {
     $value = postText($field);
-    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m)
-        || (int)$m[1] < 1000
-        || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+    if (!isValidDate($value)) {
         sendResponse(['error' => "$label must be a valid date"], 400);
     }
     return $value;
@@ -81,10 +89,34 @@ function requireChoice($field, $label, array $choices) {
     return $value;
 }
 
+function isValidId($value) {
+    return preg_match('/^\d{1,10}$/D', $value) && (int)$value > 0;
+}
+
 function requireId($field, $label) {
     $value = postText($field);
-    if (!preg_match('/^\d{1,10}$/D', $value) || (int)$value <= 0) {
+    if (!isValidId($value)) {
         sendResponse(['error' => "Valid $label ID is required"], 400);
     }
     return (int)$value;
+}
+
+// An optional category: empty means "no category" (null).
+// If given, it must exist and be an income or expense category to match $type.
+function optionalCategory($con, $field, $type) {
+    if (postText($field) === '') {
+        return null;
+    }
+    $categoryId = requireId($field, 'category');
+    $stmt = $con->prepare('SELECT type FROM categories WHERE id = ?');
+    $stmt->bind_param('i', $categoryId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    if (!$row) {
+        sendResponse(['error' => 'Category not found'], 400);
+    }
+    if ($row['type'] !== $type) {
+        sendResponse(['error' => "That category is for $row[type], not $type"], 400);
+    }
+    return $categoryId;
 }
