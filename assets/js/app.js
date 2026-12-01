@@ -11,14 +11,17 @@ const API = {
 
 const PAGE_SIZE = 20;
 
-// Chart colours: fixed order, checked for colour-blind contrast
-const CHART_COLORS = { income: '#257de0', expenses: '#f47230', savings: '#00b894' };
+// Chart colours come from the active theme (theme.css), so they switch with it
+function themeColor(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+}
 
 const state = {
     categories: [],
     transactions: [],
     transactionsTotal: 0,
-    filters: { month: '', type: '', category: '' },
+    filters: { q: '', month: '', type: '', category: '' },
+    lastStats: null,
     budgets: [],
     goals: [],
     charts: {}
@@ -150,14 +153,16 @@ function formFrom(object) {
 
 /* ---------- Loading ---------- */
 
-async function loadAllData() {
+// keepLoaded: reload as many transactions as are already shown,
+// so the list doesn't jump back to the first page after a change
+async function loadAllData(keepLoaded = false) {
     const results = await Promise.allSettled([
         request(`${API.transactions}?action=summary`),
         request(`${API.categories}?action=get_categories`),
         request(`${API.budgets}?action=get_budgets`),
         request(`${API.goals}?action=get_goals`),
         request(`${API.transactions}?action=stats`),
-        loadTransactions(false)
+        loadTransactions(false, keepLoaded)
     ]);
     const [summary, categories, budgets, goals, stats, transactions] = results;
 
@@ -192,9 +197,10 @@ async function loadAllData() {
 }
 
 // Load the first page of transactions, or the next page if append is true
-async function loadTransactions(append) {
+async function loadTransactions(append, keepLoaded = false) {
     const offset = append ? state.transactions.length : 0;
-    const params = new URLSearchParams({ action: 'get_transactions', limit: PAGE_SIZE, offset });
+    const limit = keepLoaded ? Math.min(100, Math.max(PAGE_SIZE, state.transactions.length)) : PAGE_SIZE;
+    const params = new URLSearchParams({ action: 'get_transactions', limit, offset });
     Object.entries(state.filters).forEach(([key, value]) => {
         if (value) params.set(key, value);
     });
@@ -207,7 +213,7 @@ async function loadTransactions(append) {
 
 // Reload everything that a change to the data can affect
 function refresh() {
-    return loadAllData();
+    return loadAllData(true);
 }
 
 /* ---------- Summary ---------- */
@@ -344,7 +350,6 @@ function showBudgets() {
                         <span class="item-category">${formatDate(b.start_date)} – ${formatDate(b.end_date)}</span>
                     </div>
                     <div class="item-info">
-                        <span class="item-amount">${money(amount)}</span>
                         <div class="item-actions">
                             <button class="btn-icon btn-edit" type="button" data-kind="budget" data-id="${Number(b.id)}" aria-label="Edit">
                                 <i class="fas fa-pen"></i>
@@ -400,10 +405,9 @@ function showGoals() {
                 <div class="item-row">
                     <div class="item-details">
                         <span class="item-description">${escapeHtml(g.goal_name)}</span>
-                        <span class="item-category">Target date: ${formatDate(g.target_date)}</span>
+                        <span class="item-category">By ${formatDate(g.target_date)}</span>
                     </div>
                     <div class="item-info">
-                        <span class="item-amount">${money(current)} / ${money(target)}</span>
                         <div class="item-actions">
                             ${done ? '' : `<button class="btn-icon btn-contribute" type="button" data-id="${Number(g.id)}" aria-label="Add money">
                                 <i class="fas fa-plus"></i>
@@ -419,7 +423,7 @@ function showGoals() {
                 </div>
                 ${progressBar(ratio, done ? 'good' : 'goal')}
                 <div class="progress-text">
-                    <span>${Math.round(ratio * 100)}% saved</span>
+                    <span>${money(current)} of ${money(target)} (${Math.round(ratio * 100)}%)</span>
                     <span class="status status-${status.cls}"><i class="fas ${status.icon}"></i> ${status.text}</span>
                 </div>
             </li>`;
@@ -429,6 +433,7 @@ function showGoals() {
 /* ---------- Charts ---------- */
 
 function showCharts(stats) {
+    state.lastStats = stats;
     showChartTable(stats);
 
     if (typeof Chart === 'undefined') {
@@ -442,16 +447,23 @@ function showCharts(stats) {
     Object.values(state.charts).forEach(chart => chart.destroy());
     state.charts = {};
 
+    const colors = {
+        income: themeColor('income'),
+        expenses: themeColor('expense'),
+        savings: themeColor('savings'),
+        surface: themeColor('surface')
+    };
     Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-    Chart.defaults.color = '#666666';
+    Chart.defaults.color = themeColor('text-secondary');
 
     const tooltipMoney = { callbacks: { label: ctx => `${ctx.dataset.label || ''}${ctx.dataset.label ? ': ' : ''}${money(ctx.parsed.x ?? ctx.parsed.y)}` } };
-    const grid = { color: '#ececec' };
+    const grid = { color: themeColor('chart-grid') };
 
     // Spending by category: one colour, longest bar first
     const categoryBox = document.getElementById('categoryChartBox');
     if (stats.by_category.length === 0) {
-        categoryBox.innerHTML = '<div class="empty-state small"><i class="fas fa-chart-bar"></i><p>No expenses this month</p></div>';
+        categoryBox.innerHTML = '<div class="empty-state small"><i class="fas fa-chart-bar" aria-hidden="true"></i><p>No expenses this month</p></div>';
+        categoryBox.style.height = '';
     } else {
         categoryBox.innerHTML = '<canvas id="categoryChart" role="img" aria-label="Spending by category this month"></canvas>';
         categoryBox.style.height = `${Math.max(160, stats.by_category.length * 36 + 40)}px`;
@@ -461,7 +473,7 @@ function showCharts(stats) {
                 labels: stats.by_category.map(r => r.category),
                 datasets: [{
                     data: stats.by_category.map(r => Number(r.total)),
-                    backgroundColor: CHART_COLORS.expenses,
+                    backgroundColor: colors.expenses,
                     borderRadius: 4,
                     borderSkipped: 'start',
                     maxBarThickness: 22
@@ -483,12 +495,15 @@ function showCharts(stats) {
     state.charts.month = new Chart(document.getElementById('monthChart'), {
         type: 'bar',
         data: {
-            labels: stats.by_month.map(r => formatMonth(r.month)),
+            labels: stats.by_month.map(r => {
+                const [year, month] = r.month.split('-').map(Number);
+                return [new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' }), String(year)];
+            }),
             datasets: [
-                { label: 'Income', data: stats.by_month.map(r => Number(r.income)), backgroundColor: CHART_COLORS.income },
-                { label: 'Expenses', data: stats.by_month.map(r => Number(r.expenses)), backgroundColor: CHART_COLORS.expenses },
-                { label: 'Savings', data: stats.by_month.map(r => Number(r.savings)), backgroundColor: CHART_COLORS.savings }
-            ].map(d => ({ ...d, borderRadius: 4, borderSkipped: 'start', borderColor: '#ffffff', borderWidth: 1, maxBarThickness: 18 }))
+                { label: 'Income', data: stats.by_month.map(r => Number(r.income)), backgroundColor: colors.income },
+                { label: 'Expenses', data: stats.by_month.map(r => Number(r.expenses)), backgroundColor: colors.expenses },
+                { label: 'Savings', data: stats.by_month.map(r => Number(r.savings)), backgroundColor: colors.savings }
+            ].map(d => ({ ...d, borderRadius: 4, borderSkipped: 'start', borderColor: colors.surface, borderWidth: 1, maxBarThickness: 18 }))
         },
         options: {
             maintainAspectRatio: false,
@@ -540,13 +555,14 @@ function setupEvents() {
         try {
             await loadTransactions(true);
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            showToast(error.message, true);
         } finally {
             this.disabled = false;
         }
     });
 
     // Filters
+    fillMonthFilter();
     const filterInputs = { filterMonth: 'month', filterType: 'type', filterCategory: 'category' };
     Object.entries(filterInputs).forEach(([id, key]) => {
         document.getElementById(id).addEventListener('change', function () {
@@ -554,14 +570,30 @@ function setupEvents() {
             applyFilters();
         });
     });
+
+    // Search waits until typing pauses, so it doesn't send a request per key
+    let searchTimer;
+    document.getElementById('filterSearch').addEventListener('input', function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+            state.filters.q = this.value.trim();
+            applyFilters();
+        }, 300);
+    });
+
     document.getElementById('clearFilters').addEventListener('click', function () {
-        state.filters = { month: '', type: '', category: '' };
-        Object.keys(filterInputs).forEach(id => { document.getElementById(id).value = ''; });
+        state.filters = { q: '', month: '', type: '', category: '' };
+        ['filterSearch', ...Object.keys(filterInputs)].forEach(id => { document.getElementById(id).value = ''; });
         applyFilters();
     });
 
+    // Redraw the charts in the new theme's colours
+    document.addEventListener('themechange', () => {
+        if (state.lastStats) showCharts(state.lastStats);
+    });
+
     // Edit, delete and contribute buttons in all lists
-    document.querySelector('.content-sections').addEventListener('click', function (e) {
+    document.querySelector('.layout').addEventListener('click', function (e) {
         const button = e.target.closest('button[data-id]');
         if (!button) return;
         const id = Number(button.dataset.id);
@@ -577,12 +609,15 @@ function setupEvents() {
             await postData(API.settings, formFrom({ action: 'update_currency', currency: this.value }));
             window.location.reload();
         } catch (error) {
-            alert(`Error: ${error.message}`);
+            showToast(error.message, true);
         }
     });
 
     // Close forms with Escape or by clicking outside them
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeForm(); });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') closeForm();
+        if (e.key === 'Tab') keepFocusInModal(e);
+    });
     document.getElementById('modalContainer').addEventListener('click', e => {
         if (e.target.classList.contains('modal')) closeForm();
     });
@@ -598,17 +633,37 @@ async function applyFilters() {
     }
 }
 
-// The CSV export follows the month filter
+// The CSV export uses the same filters as the list
 function updateExportLink() {
-    const month = state.filters.month;
-    document.getElementById('exportBtn').href = API.export + (month ? `?month=${encodeURIComponent(month)}` : '');
+    const params = new URLSearchParams();
+    Object.entries(state.filters).forEach(([key, value]) => {
+        if (value) params.set(key, value);
+    });
+    const query = params.toString();
+    document.getElementById('exportBtn').href = API.export + (query ? `?${query}` : '');
+}
+
+// The last 24 months, newest first
+function fillMonthFilter() {
+    const select = document.getElementById('filterMonth');
+    const now = new Date();
+    for (let i = 0; i < 24; i++) {
+        const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const value = isoDate(date).slice(0, 7);
+        select.insertAdjacentHTML('beforeend',
+            `<option value="${value}">${date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</option>`);
+    }
 }
 
 /* ---------- Forms ---------- */
 
+let focusBeforeModal = null;
+
 // Show a form in a pop-up. fields is HTML; onSubmit gets the FormData.
-function openModal(title, fields, submitLabel, submitClass, onSubmit) {
+// Its message is shown as a toast when it succeeds.
+function openModal(title, fields, submitLabel, successMessage, onSubmit) {
     const modal = document.getElementById('modalContainer');
+    if (!modal.innerHTML) focusBeforeModal = document.activeElement;
     modal.innerHTML = `
         <div class="modal active">
             <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -616,13 +671,14 @@ function openModal(title, fields, submitLabel, submitClass, onSubmit) {
                 <h2 id="modalTitle">${title}</h2>
                 <form>
                     ${fields}
-                    <button type="submit" class="btn ${submitClass}">${submitLabel}</button>
+                    <button type="submit" class="btn btn-primary">${submitLabel}</button>
                 </form>
             </div>
         </div>`;
 
     modal.querySelector('.close').addEventListener('click', closeForm);
     const form = modal.querySelector('form');
+    linkLabels(form);
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
         const button = form.querySelector('button[type="submit"]');
@@ -631,11 +687,14 @@ function openModal(title, fields, submitLabel, submitClass, onSubmit) {
         button.disabled = true;
         try {
             await onSubmit(new FormData(form));
+            const opener = describeButton(focusBeforeModal);
             closeForm();
+            showToast(successMessage);
             await refresh();
+            refocus(opener);
         } catch (error) {
             console.error('Form error:', error);
-            alert(`Error: ${error.message}`);
+            showToast(error.message, true);
         } finally {
             button.disabled = false;
         }
@@ -647,7 +706,113 @@ function openModal(title, fields, submitLabel, submitClass, onSubmit) {
 }
 
 function closeForm() {
-    document.getElementById('modalContainer').innerHTML = '';
+    const modal = document.getElementById('modalContainer');
+    if (!modal.innerHTML) return;
+    modal.innerHTML = '';
+    // Put keyboard focus back on the button that opened the pop-up
+    if (focusBeforeModal && document.body.contains(focusBeforeModal)) focusBeforeModal.focus();
+    focusBeforeModal = null;
+}
+
+// The list is redrawn after a change, which replaces the button that opened
+// a pop-up. These find the same button again so keyboard focus isn't lost.
+function describeButton(el) {
+    if (!el || !el.dataset || !el.dataset.id) return el && el.id ? { id: el.id } : null;
+    return { kind: el.dataset.kind, id: el.dataset.id, cls: [...el.classList].find(c => c.startsWith('btn-') && c !== 'btn-icon') };
+}
+
+function refocus(target) {
+    if (!target) return;
+    const el = target.kind || target.cls
+        ? document.querySelector(`.${target.cls}[data-id="${target.id}"]${target.kind ? `[data-kind="${target.kind}"]` : ''}`)
+        : document.getElementById(target.id);
+    if (el) el.focus();
+}
+
+// Connect each label to its field, so clicking the label focuses the field
+// and screen readers read the label
+let fieldCounter = 0;
+function linkLabels(form) {
+    form.querySelectorAll('.form-group').forEach(group => {
+        const label = group.querySelector('label');
+        const field = group.querySelector('input, select');
+        if (!label || !field) return;
+        field.id = field.id || `field-${++fieldCounter}`;
+        label.htmlFor = field.id;
+        const hint = group.querySelector('.hint');
+        if (hint) {
+            hint.id = hint.id || `${field.id}-hint`;
+            field.setAttribute('aria-describedby', hint.id);
+        }
+    });
+}
+
+// While a pop-up is open, Tab cycles through its controls instead of the page behind it
+function keepFocusInModal(e) {
+    const dialog = document.querySelector('#modalContainer .modal-content');
+    if (!dialog) return;
+    const focusable = [...dialog.querySelectorAll('button, input, select, a[href]')].filter(el => !el.disabled);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+    } else if (!dialog.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+    }
+}
+
+// A small message in the corner that disappears by itself
+function showToast(message, isError = false) {
+    const region = document.getElementById('toastRegion');
+    const toast = document.createElement('div');
+    toast.className = 'toast' + (isError ? ' toast-error' : '');
+    toast.innerHTML = `<i class="fas ${isError ? 'fa-circle-exclamation' : 'fa-circle-check'}" aria-hidden="true"></i><span></span>`;
+    toast.querySelector('span').textContent = message;
+    region.appendChild(toast);
+    setTimeout(() => toast.remove(), isError ? 6000 : 3500);
+}
+
+// A styled replacement for confirm(). Resolves to true if the user confirms.
+function confirmDialog(title, message, confirmLabel) {
+    return new Promise(resolve => {
+        const modal = document.getElementById('modalContainer');
+        focusBeforeModal = document.activeElement;
+        modal.innerHTML = `
+            <div class="modal active">
+                <div class="modal-content" role="alertdialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMessage">
+                    <h2 id="modalTitle">${title}</h2>
+                    <p id="modalMessage" class="form-note"></p>
+                    <div class="modal-actions">
+                        <button type="button" class="btn btn-secondary" data-answer="no">Cancel</button>
+                        <button type="button" class="btn btn-danger" data-answer="yes">${confirmLabel}</button>
+                    </div>
+                </div>
+            </div>`;
+        modal.querySelector('#modalMessage').textContent = message;
+
+        const finish = answer => {
+            observer.disconnect();
+            closeForm();
+            resolve(answer);
+        };
+        modal.querySelector('[data-answer="no"]').addEventListener('click', () => finish(false));
+        modal.querySelector('[data-answer="yes"]').addEventListener('click', () => finish(true));
+        // Closing it any other way (Escape, clicking outside) counts as Cancel
+        const observer = new MutationObserver(() => {
+            if (!modal.innerHTML) {
+                observer.disconnect();
+                resolve(false);
+            }
+        });
+        observer.observe(modal, { childList: true });
+        modal.querySelector('[data-answer="no"]').focus();
+    });
 }
 
 // Category options for one type, with a "no category" choice first
@@ -670,7 +835,7 @@ function openTransactionForm(t) {
         openModal(`Edit contribution to ${escapeHtml(t.goal_name || 'goal')}`, `
             <div class="form-group"><label>Amount</label>${amountInput('amount', t.amount)}</div>
             <div class="form-group"><label>Date</label><input type="date" name="date" required value="${escapeHtml(t.date)}"></div>`,
-            'Save Changes', 'btn-success',
+            'Save changes', 'Contribution updated',
             data => {
                 data.append('action', 'update_transaction');
                 data.append('id', t.id);
@@ -680,7 +845,7 @@ function openTransactionForm(t) {
     }
 
     const type = editing ? t.type : 'expense';
-    const form = openModal(editing ? 'Edit Transaction' : 'Add New Transaction', `
+    const form = openModal(editing ? 'Edit transaction' : 'Add transaction', `
         <div class="form-group">
             <label>Type</label>
             <select name="type">
@@ -701,7 +866,7 @@ function openTransactionForm(t) {
             <label>Date</label>
             <input type="date" name="date" required value="${editing ? escapeHtml(t.date) : todayIso()}">
         </div>`,
-        editing ? 'Save Changes' : 'Add Transaction', 'btn-primary',
+        editing ? 'Save changes' : 'Add transaction', editing ? 'Transaction updated' : 'Transaction added',
         data => {
             data.append('action', editing ? 'update_transaction' : 'add_transaction');
             if (editing) data.append('id', t.id);
@@ -719,7 +884,7 @@ function openBudgetForm(b) {
     const period = editing ? b.period : 'monthly';
     const start = editing ? b.start_date : todayIso().slice(0, 8) + '01';
 
-    const form = openModal(editing ? 'Edit Budget' : 'Set New Budget', `
+    const form = openModal(editing ? 'Edit budget' : 'New budget', `
         <div class="form-group">
             <label>Category</label>
             <select name="category_id">${categoryOptions('expense', editing ? b.category_id : '', 'All expenses')}</select>
@@ -734,11 +899,11 @@ function openBudgetForm(b) {
             </select>
         </div>
         <div class="form-group">
-            <label>Start Date</label>
+            <label>Start date</label>
             <input type="date" name="start_date" required value="${escapeHtml(start)}">
             <small class="hint" id="budgetEndHint"></small>
         </div>`,
-        editing ? 'Save Changes' : 'Set Budget', 'btn-info',
+        editing ? 'Save changes' : 'Set budget', editing ? 'Budget updated' : 'Budget added',
         data => {
             data.append('action', editing ? 'update_budget' : 'add_budget');
             if (editing) data.append('id', b.id);
@@ -759,17 +924,17 @@ function openBudgetForm(b) {
 
 function openGoalForm(g) {
     const editing = Boolean(g);
-    openModal(editing ? 'Edit Goal' : 'Create New Goal', `
+    openModal(editing ? 'Edit goal' : 'New goal', `
         <div class="form-group">
-            <label>Goal Name</label>
+            <label>Goal name</label>
             <input type="text" name="goal_name" maxlength="255" required value="${editing ? escapeHtml(g.goal_name) : ''}">
         </div>
-        <div class="form-group"><label>Target Amount</label>${amountInput('target_amount', editing ? g.target_amount : '')}</div>
+        <div class="form-group"><label>Target amount</label>${amountInput('target_amount', editing ? g.target_amount : '')}</div>
         <div class="form-group">
-            <label>Target Date</label>
+            <label>Target date</label>
             <input type="date" name="target_date" required value="${editing ? escapeHtml(g.target_date) : ''}">
         </div>`,
-        editing ? 'Save Changes' : 'Create Goal', 'btn-success',
+        editing ? 'Save changes' : 'Create goal', editing ? 'Goal updated' : 'Goal created',
         data => {
             data.append('action', editing ? 'update_goal' : 'add_goal');
             if (editing) data.append('id', g.id);
@@ -789,7 +954,7 @@ function openContributeForm(goalId) {
             <label>Date</label>
             <input type="date" name="date" required value="${todayIso()}">
         </div>`,
-        'Save Contribution', 'btn-success',
+        'Save contribution', 'Money added to your goal',
         data => {
             data.append('action', 'add_contribution');
             data.append('goal_id', goalId);
@@ -805,22 +970,23 @@ function editItem(kind, id) {
 }
 
 async function deleteItem(kind, id) {
-    let message = `Are you sure you want to delete this ${kind}?`;
+    let message = `This ${kind} will be deleted. This can't be undone.`;
     if (kind === 'goal') {
         const goal = state.goals.find(g => Number(g.id) === id);
         if (goal && Number(goal.contributions) > 0) {
-            message = `Delete this goal and its ${goal.contributions} contribution(s)? `
-                + `The ${money(goal.current_amount)} saved for it goes back into your balance.`;
+            message = `Its ${goal.contributions} contribution(s) will be deleted too, and the `
+                + `${money(goal.current_amount)} saved for it goes back into your balance.`;
         }
     }
-    if (!confirm(message)) return;
+    if (!await confirmDialog(`Delete this ${kind}?`, message, 'Delete')) return;
 
     const urls = { transaction: API.transactions, budget: API.budgets, goal: API.goals };
     try {
         await postData(urls[kind], formFrom({ action: `delete_${kind}`, id }));
+        showToast(`${kind.charAt(0).toUpperCase() + kind.slice(1)} deleted`);
         await refresh();
     } catch (error) {
         console.error('Delete error:', error);
-        alert(`Error: ${error.message}`);
+        showToast(error.message, true);
     }
 }

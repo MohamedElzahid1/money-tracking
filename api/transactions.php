@@ -5,50 +5,7 @@ $action = startApi(['get_transactions', 'summary', 'stats']);
 $user_id = $_SESSION['user_id'];
 
 require_once __DIR__ . '/../config/database.php';
-
-// Builds the WHERE clause for the optional filters: month (YYYY-MM),
-// category (an ID, or "none" for uncategorised) and type.
-function transactionFilters($user_id) {
-    $where = ['t.user_id = ?'];
-    $types = 'i';
-    $params = [$user_id];
-
-    $month = queryText('month');
-    if ($month !== '') {
-        if (!preg_match('/^(\d{4})-(\d{2})$/D', $month, $m) || (int)$m[2] < 1 || (int)$m[2] > 12) {
-            sendResponse(['error' => 'Month must look like 2026-12'], 400);
-        }
-        $start = "$month-01";
-        $end = date('Y-m-t', strtotime($start));
-        $where[] = 't.date BETWEEN ? AND ?';
-        $types .= 'ss';
-        array_push($params, $start, $end);
-    }
-
-    $category = queryText('category');
-    if ($category === 'none') {
-        $where[] = "t.category_id IS NULL AND t.type <> 'savings'";
-    } elseif ($category !== '') {
-        if (!isValidId($category)) {
-            sendResponse(['error' => 'Invalid category'], 400);
-        }
-        $where[] = 't.category_id = ?';
-        $types .= 'i';
-        $params[] = (int)$category;
-    }
-
-    $type = queryText('type');
-    if ($type !== '') {
-        if (!in_array($type, ['income', 'expense', 'savings'], true)) {
-            sendResponse(['error' => 'Invalid type'], 400);
-        }
-        $where[] = 't.type = ?';
-        $types .= 's';
-        $params[] = $type;
-    }
-
-    return [implode(' AND ', $where), $types, $params];
-}
+require_once __DIR__ . '/../includes/filters.php';
 
 // Get one page of transactions, newest first
 if ($action === 'get_transactions') {
@@ -58,7 +15,7 @@ if ($action === 'get_transactions') {
     $limit = max(1, min($limit, 100));
     $offset = max(0, (int)queryText('offset'));
 
-    $stmt = $con->prepare("SELECT COUNT(*) AS total FROM transactions t WHERE $where");
+    $stmt = $con->prepare("SELECT COUNT(*) AS total FROM transactions t LEFT JOIN goals g ON t.goal_id = g.id WHERE $where");
     $stmt->bind_param($types, ...$params);
     $stmt->execute();
     $total = (int)$stmt->get_result()->fetch_assoc()['total'];

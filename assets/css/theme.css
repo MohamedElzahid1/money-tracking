@@ -1,0 +1,144 @@
+/* Colours for both themes. Every other stylesheet uses these variables,
+   so the whole app switches when data-theme on <html> changes.
+   All text colours meet WCAG AA contrast (4.5:1) on the surfaces they sit on. */
+
+:root,
+[data-theme="light"] {
+    color-scheme: light;
+
+    /* Indigo bank */
+    --bg: #f5f6fb;
+    --surface: #ffffff;
+    --surface-alt: #f9fafc;
+    --surface-hover: #f1f3f9;
+    --border: #e5e7eb;
+    --border-strong: #d1d5db;
+
+    --text: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #5b6370;
+
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-soft: #eef2ff;
+    --on-accent: #ffffff;
+
+    --income: #047857;
+    --expense: #be123c;
+    --savings: #0369a1;
+
+    --good: #047857;
+    --warning: #b45309;
+    --danger: #be123c;
+    --danger-soft: #fff1f2;
+    --warning-bar: #d97706;
+
+    --track: #e5e7eb;
+    --chart-grid: #eceef3;
+    --shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 1px 3px rgba(17, 24, 39, 0.06);
+    --shadow-lg: 0 20px 40px rgba(17, 24, 39, 0.18);
+    --overlay: rgba(17, 24, 39, 0.5);
+}
+
+[data-theme="dark"] {
+    color-scheme: dark;
+
+    /* Midnight slate */
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-alt: #172135;
+    --surface-hover: #273449;
+    --border: #334155;
+    --border-strong: #475569;
+
+    --text: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #94a3b8;
+
+    --accent: #38bdf8;
+    --accent-hover: #7dd3fc;
+    --accent-soft: #0c2a40;
+    --on-accent: #0f172a;
+
+    --income: #4ade80;
+    --expense: #f87171;
+    --savings: #a78bfa;
+
+    --good: #4ade80;
+    --warning: #fbbf24;
+    --danger: #f87171;
+    --danger-soft: #3b1c25;
+    --warning-bar: #fbbf24;
+
+    --track: #334155;
+    --chart-grid: #2b3a50;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 20px 40px rgba(0, 0, 0, 0.5);
+    --overlay: rgba(2, 6, 23, 0.7);
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+}
+
+button,
+input,
+select {
+    font-family: inherit;
+    color: inherit;
+}
+
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* Light / dark switch */
+.theme-toggle {
+    width: 40px;
+    height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 1rem;
+}
+
+.theme-toggle:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+[data-theme="light"] .theme-toggle .icon-sun,
+[data-theme="dark"] .theme-toggle .icon-moon {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition: none !important;
+        animation: none !important;
+    }
+}

@@ -76,20 +76,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login - FinanceTracker</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="../<?php echo asset('assets/css/theme.css'); ?>">
     <link rel="stylesheet" href="../<?php echo asset('assets/css/auth.css'); ?>">
+    <script src="../<?php echo asset('assets/js/theme.js'); ?>"></script>
     <link rel="icon" href="../images/wallet.jpg" type="image/jpeg">
 </head>
 <body>
-    <div class="login-container">
+    <button type="button" class="theme-toggle auth-theme-toggle" data-theme-toggle aria-label="Switch light or dark theme">
+        <i class="fas fa-moon icon-moon"></i><i class="fas fa-sun icon-sun"></i>
+    </button>
+    <main class="auth-card">
         <div class="logo">
             <i class="fas fa-wallet"></i>
             <h1>FinanceTracker</h1>
+            <p>Sign in to track your money</p>
         </div>
 
         <?php if (isset($error)): ?>
@@ -121,6 +127,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="auth-links">
             <p>Don't have an account? <a href="register.php">Sign up here</a></p>
         </div>
-    </div>
+    </main>
 </body>
 </html>
